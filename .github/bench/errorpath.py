@@ -15,7 +15,9 @@ try:
         except Exception: time.sleep(0.1)
     first = call("POST", "/import", {"path": str(data / "gg_a"), "store_raw_text": True, "rename_hero_to": "NickA"})
     print("first import:", {k: first.get(k) for k in ("hands_inserted", "warnings", "HTTP", "body")})
-    job = call("POST", "/import/start", {"path": str(data / "gg_b"), "store_raw_text": True, "rename_hero_to": "NickB"})
+    # Duplicates first, then new hands: only new hands need a segment, which cannot be written then.
+    mixed = data / "mixed"; mixed.mkdir(); (data / "gg_b").rename(mixed / "a"); (data / "ps").rename(mixed / "b")
+    job = call("POST", "/import/start", {"path": str(mixed), "store_raw_text": True, "rename_hero_to": "NickB"})
     locked = False; state = {}
     while True:
         state = call("GET", f"/import/jobs/{job['job_id']}")
