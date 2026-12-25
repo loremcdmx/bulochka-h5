@@ -30,9 +30,9 @@ use pd_parsers::archive::{
 use pd_parsers::tournament_meta::{
     extract_tournament_title_from_raw, parse_ps_winner_summary, ParsedTournamentSummary,
 };
-use pd_storage::{seat_exposed_bit, DedupReadHandle, TournamentSummaryRecord};
+use pd_storage::{seat_exposed_bit, DedupReadHandle, HiddenSeats, TournamentSummaryRecord};
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -1109,6 +1109,27 @@ impl ImportLiveObserver for NoopObserver {
     fn on_file_started(&self, _file_label: &str) {}
     fn on_file_finished(&self, _files_done: u64) {}
     fn on_warning(&self, _msg: String) {}
+}
+
+/// One line per player whose cards were added to stored hands while the seat kept its hidden GG
+/// id. Without it "duplicates 2, cards merged 2" reads as a complete merge.
+pub fn hidden_seat_warnings(hidden_seats: &BTreeMap<String, HiddenSeats>) -> Vec<String> {
+    const IDS_SHOWN: usize = 20;
+    hidden_seats
+        .iter()
+        .map(|(player, seats)| {
+            let shown: Vec<&str> = seats.ids.iter().take(IDS_SHOWN).map(String::as_str).collect();
+            let more = match seats.ids.len().saturating_sub(IDS_SHOWN) {
+                0 => String::new(),
+                n => format!(" и ещё {n}"),
+            };
+            format!(
+                "Ник «{player}» не подставлен в раздачи, которые уже были в базе: карты дописаны (раздач: {}), но место в них осталось под скрытым номером GG ({}{more}), и в статистику «{player}» они не входят. Чтобы считать их вместе, добавьте скрытый номер в алиас игрока.",
+                seats.hands,
+                shown.join(", "),
+            )
+        })
+        .collect()
 }
 
 /// Result of a chunk flush callback supplied by the caller (`pd-server` or `pd-cli`).
@@ -3109,6 +3130,13 @@ impl ImportJobHandle {
             if dto.warnings.len() < 20 && !dto.warnings.contains(&msg) {
                 dto.warnings.push(msg);
             }
+        }
+    }
+
+    /// A line of the import summary. It goes first: the card shows only a few warnings.
+    pub fn add_summary_line(&self, msg: String) {
+        if let Ok(mut dto) = self.inner.lock() {
+            dto.warnings.insert(0, msg);
         }
     }
 

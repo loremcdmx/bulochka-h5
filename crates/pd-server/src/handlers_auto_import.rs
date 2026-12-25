@@ -11,7 +11,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::Json;
 use pd_storage::{IngestOptions, SETTING_AUTO_IMPORT_CONFIG, SETTING_AUTO_IMPORT_SEEN};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -89,6 +89,10 @@ pub struct FolderRuntimeStats {
     pub cards_merged: u64,
     pub files_processed: u64,
     pub last_error: Option<String>,
+    /// Hands of this folder stored under a hidden GG id. Not an error: the files count as imported.
+    pub notice: Option<String>,
+    #[serde(skip)]
+    pub hidden_seats: BTreeMap<String, pd_storage::HiddenSeats>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -980,6 +984,12 @@ pub fn run_auto_import_cycle(state: &Arc<AppState>, force_immediate: bool) -> Cy
                             entry.hands_deduped += receipt.hands_deduped;
                             entry.cards_merged += receipt.cards_merged;
                             entry.last_error = first_warn;
+                            for (player, seats) in receipt.hidden_seats {
+                                entry.hidden_seats.entry(player).or_default().merge(seats);
+                            }
+                            entry.notice = (!entry.hidden_seats.is_empty()).then(|| {
+                                crate::importer::hidden_seat_warnings(&entry.hidden_seats).join(" ")
+                            });
                             if receipt.hands_inserted > 0 || receipt.cards_merged > 0 {
                                 entry.last_import_at = Some(imported_now);
                             }
