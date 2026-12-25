@@ -1,0 +1,56 @@
+# Throwaway check for the contributor's fork only. Never part of the upstream PR.
+# One timing-sensitive pd-ffi test: v5.0.119 and the PR at the same time on the same busy machine.
+name: fork-pair
+on:
+  push:
+    branches: ['ci/pair*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  pair:
+    name: 'machine ${{ matrix.shard }}'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 721b82ea24a37acb9159ca878a1deca179e5a3fc, path: base }
+      - uses: actions/checkout@v4
+        with: { ref: 9963e716be13d9df0281846737550ddeeda8de51, path: pr }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { toolchain: stable-x86_64-pc-windows-gnu }
+      - name: MinGW on PATH
+        shell: pwsh
+        run: |
+          foreach ($dir in @("C:\ProgramData\mingw64\mingw64\bin", "C:\msys64\mingw64\bin")) {
+            if (Test-Path (Join-Path $dir "windres.exe")) {
+              $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              break
+            }
+          }
+      - run: cargo test -p pd-ffi --lib --no-run
+        working-directory: base
+      - run: cargo test -p pd-ffi --lib --no-run
+        working-directory: pr
+      - name: Three copies of each version at once, ten rounds
+        shell: bash
+        run: |
+          mkdir -p out
+          for i in $(seq 1 10); do
+            for v in base pr; do for k in 1 2 3; do
+              (cd $v && cargo test -p pd-ffi --lib > "../out/$v.$i.$k" 2>&1 || true) &
+            done; done
+            wait
+          done
+          for v in base pr; do
+            echo "SUMMARY $v: the test failed in $(grep -lE 'desktop_forward_db_open_returns_zero.* FAILED' out/$v.* | wc -l) of $(ls out/$v.* | wc -l) runs"
+            grep -hE '^test .* FAILED' out/$v.* | tr -d '\r' | sort | uniq -c
+            grep -hoE 'finished in [0-9.]+' out/$v.* | awk '{s+=$3; n++} END{printf "mean duration %.1f s\n", s/n}'
+          done
