@@ -1,0 +1,34 @@
+# Throwaway check for the contributor's fork only. Never part of the upstream PR.
+# Import speed and stored bytes, v5.0.119 against the PR, on generated hands.
+name: fork-bench
+on:
+  push:
+    branches: ['ci/bench*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: cp -r .github/bench "$RUNNER_TEMP/bench"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { shared-key: fork-bench }
+      - name: Build both versions
+        run: |
+          for pair in base:721b82e pr:da1f297d88f7ef6c0c5cf97f3f7da9632bcafdf2; do
+            git checkout -q --detach "${pair#*:}"
+            cargo build --release -p pd-cli
+            cp target/release/pokerdesk "$RUNNER_TEMP/bench/${pair%%:*}"
+          done
+      - name: Compare
+        run: |
+          cd "$RUNNER_TEMP/bench"
+          nproc
+          python3 bench.py gen data 50000
+          du -sh data
+          python3 bench.py run data ./base ./pr 7
