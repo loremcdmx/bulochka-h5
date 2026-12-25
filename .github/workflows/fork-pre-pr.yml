@@ -1,0 +1,62 @@
+# Throwaway check for the contributor's fork only. Never part of the upstream PR.
+# The rest of the pre-PR list in docs/DEVELOPMENT.md: the two separate crates, the documentation script and the benchmark.
+name: fork-pre-pr
+on:
+  push:
+    branches: ['ci/pre-pr*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  rest:
+    name: '${{ matrix.version }} / ${{ matrix.part }}'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['v5.0.119', 'PR']
+        part: [desktop, installer, docs, benchmark]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - if: matrix.version == 'v5.0.119'
+        run: git checkout -q --detach 721b82e
+      - if: matrix.version == 'PR'
+        run: git checkout -q --detach HEAD~1
+      - run: git log --oneline -1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+          targets: x86_64-pc-windows-gnu
+      - name: MinGW on PATH
+        run: |
+          if (-not (Get-Command windres -ErrorAction SilentlyContinue)) {
+            foreach ($dir in @("C:\ProgramData\mingw64\mingw64\bin", "C:\msys64\mingw64\bin")) {
+              if (Test-Path (Join-Path $dir "windres.exe")) {
+                $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+                break
+              }
+            }
+          }
+      - if: matrix.part == 'docs'
+        uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - if: matrix.part == 'desktop'
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path (Get-Location).Path "target"
+          $env:PATH = "$env:CARGO_TARGET_DIR\debug;$env:PATH"
+          cargo build -p pd-ffi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path crates/pd-desktop/Cargo.toml
+      - if: matrix.part == 'installer'
+        run: cargo test --manifest-path crates/pd-installer/Cargo.toml
+      - if: matrix.part == 'benchmark'
+        run: cargo test -p pd-stats tests::benchmark_100k_hands_single_player_under_50ms -- --exact --nocapture --test-threads=1
+      - if: matrix.part == 'docs'
+        run: powershell -ExecutionPolicy Bypass -File .\scripts\docs.ps1
