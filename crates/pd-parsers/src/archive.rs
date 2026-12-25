@@ -753,6 +753,17 @@ fn find_xml_game_open(rest: &str) -> Option<usize> {
     None
 }
 
+/// First tag that cannot occur inside a `<game>`: whatever game is still open has been cut off there.
+fn find_xml_game_cut(s: &str) -> Option<usize> {
+    memchr::memchr_iter(b'<', s.as_bytes()).find(|&pos| {
+        let tag = &s[pos..];
+        is_xml_game_start(tag)
+            || ["<root>", "</root>", "<session", "</session>", "<?xml"]
+                .iter()
+                .any(|t| tag.starts_with(t))
+    })
+}
+
 fn detect_text_boundary_hint(
     raw_line: &str,
     has_mid_hash: Option<bool>,
@@ -1409,7 +1420,25 @@ fn split_ipoker_xml_stream<R: Read, F: FnMut(String), FS: FnMut(ParsedTournament
         let mut rest = line;
         while !rest.is_empty() {
             if in_game {
-                if let Some(end_idx) = rest.find("</game>") {
+                let end = rest.find("</game>");
+                // A record that starts before this game is closed ends it: the cut game goes on to
+                // quarantine alone and the next, complete hand is read from its own beginning.
+                let own_tag = if game_buf.is_empty() { "<game".len() } else { 0 };
+                let body = &rest[own_tag..end.unwrap_or(rest.len())];
+                if let Some(cut) = find_xml_game_cut(body).map(|pos| pos + own_tag) {
+                    if game_buf.len() + cut <= MAX_SINGLE_HAND_BYTES {
+                        game_buf.push_str(&rest[..cut]);
+                    }
+                    emit_xml_game(
+                        &session_open,
+                        &general_buf,
+                        &mut game_buf,
+                        &mut in_game,
+                        on_hand,
+                        &mut emitted,
+                    );
+                    rest = &rest[cut..];
+                } else if let Some(end_idx) = end {
                     let close_end = end_idx + "</game>".len();
                     if game_buf.len() + close_end <= MAX_SINGLE_HAND_BYTES {
                         game_buf.push_str(&rest[..close_end]);
