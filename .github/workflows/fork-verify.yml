@@ -1,0 +1,66 @@
+# Throwaway verification workflow for the contributor's fork only. Never part of the upstream PR.
+name: fork-verify
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+concurrency:
+  group: fork-verify-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  rust:
+    name: ${{ matrix.os }} / ${{ matrix.part.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        part:
+          - { name: parsers, pkgs: '-p pd-model -p pd-equity -p pd-parsers' }
+          - { name: storage, pkgs: '-p pd-storage' }
+          - { name: stats, pkgs: '-p pd-stats -p pd-h2n -p pd-antifraud' }
+          - { name: server, pkgs: '-p pd-server' }
+          - { name: ffi-cli, pkgs: '-p pd-ffi -p pd-cli' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ runner.os == 'Windows' && 'stable-x86_64-pc-windows-gnu' || 'stable' }}
+      - name: MinGW on PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($dir in @("C:\ProgramData\mingw64\mingw64\bin", "C:\msys64\mingw64\bin")) {
+            if (Test-Path (Join-Path $dir "windres.exe")) {
+              $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              break
+            }
+          }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: fork-${{ matrix.part.name }}
+      - name: Build FFI library first
+        if: matrix.part.name == 'ffi-cli'
+        run: cargo build -p pd-ffi
+      - name: Test
+        run: cargo test --no-fail-fast ${{ matrix.part.pkgs }} -- --skip benchmark_100k_hands_single_player_under_50ms
+  ui:
+    name: ui / typecheck and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
