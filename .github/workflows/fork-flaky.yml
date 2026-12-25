@@ -1,0 +1,51 @@
+# Throwaway check for the contributor's fork only. Never part of the upstream PR.
+# How often one timing-sensitive pd-ffi test fails on Windows, without and with the PR.
+name: fork-flaky
+on:
+  push:
+    branches: ['ci/flaky*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  repeat:
+    name: '${{ matrix.version.name }} / ${{ matrix.shard }}'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - { name: 'v5.0.119', ref: 721b82e }
+          - { name: 'PR', ref: 9963e716be13d9df0281846737550ddeeda8de51 }
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git checkout -q --detach ${{ matrix.version.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with: { toolchain: stable-x86_64-pc-windows-gnu }
+      - name: MinGW on PATH
+        shell: pwsh
+        run: |
+          foreach ($dir in @("C:\ProgramData\mingw64\mingw64\bin", "C:\msys64\mingw64\bin")) {
+            if (Test-Path (Join-Path $dir "windres.exe")) {
+              $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              break
+            }
+          }
+      - uses: Swatinem/rust-cache@v2
+        with: { shared-key: fork-ffi-cli }
+      - run: cargo test -p pd-ffi --lib --no-run
+      - name: Repeat the pd-ffi unit tests
+        shell: bash
+        run: |
+          failed=0
+          for i in $(seq 1 6); do
+            cargo test -p pd-ffi --lib > out.txt 2>&1 || failed=$((failed+1))
+            grep -E '^test .*FAILED|^test result' out.txt | sed "s/^/run $i: /"
+          done
+          echo "SUMMARY ${{ matrix.version.name }}: $failed of 6 runs failed"
