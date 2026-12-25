@@ -1,0 +1,42 @@
+# Throwaway check for the contributor's fork only. Never part of the upstream PR.
+# Every fix cherry-picked onto v5.0.119 on its own, and every step of the PR order.
+name: fork-commits
+on:
+  push:
+    branches: ['ci/commits*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  picked:
+    name: 'v5.0.119 + ${{ matrix.issues }}'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        issues: ['17', '18', '19', '21', '18 16', '18 20', '18 17', '18 17 21', '18 17 21 16', '18 17 21 16 20']
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Cherry-pick
+        run: |
+          git config user.name ci && git config user.email ci@localhost
+          head=$(git rev-parse HEAD)
+          git checkout -q --detach 721b82e
+          for n in ${{ matrix.issues }}; do
+            git cherry-pick "$(git log --format='%H %s' 721b82e.."$head" | grep "(#$n)\$" | cut -d' ' -f1)"
+          done
+          git log --oneline 721b82e..HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { shared-key: fork-commits }
+      - run: cargo build -p pd-ffi
+      - run: cargo test --workspace --no-fail-fast -- --skip benchmark_100k_hands_single_player_under_50ms
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm, cache-dependency-path: ui/package-lock.json }
+      - run: npm ci && npm run build
+        working-directory: ui
