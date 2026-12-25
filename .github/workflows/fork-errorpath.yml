@@ -1,0 +1,23 @@
+# Throwaway check for the contributor's fork only. Never part of the upstream PR.
+name: fork-errorpath
+on:
+  push:
+    branches: ['ci/errorpath*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  errorpath:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { shared-key: fork-errorpath }
+      - run: cargo build -p pd-cli
+      - run: |
+          python3 .github/bench/bench.py gen "$RUNNER_TEMP/data" 60000
+          python3 .github/bench/errorpath.py "$PWD/target/debug/pokerdesk" "$RUNNER_TEMP/data"
